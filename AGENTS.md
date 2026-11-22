@@ -26,6 +26,7 @@ Guidance for AI coding agents (Claude Code, Cursor, Codex, Aider, etc.) working 
   - `archive.js` — writes raw uploads under `uploads/archive/YYYY/MM/`.
   - `holdings-ingest.js`, `activity-ingest.js` — DB insert paths.
   - `simulator.js` — parallel-portfolio index simulation.
+  - `benchmark-series.js` — benchmark definitions + their daily total-return series in CAD.
   - `freshness.js` — staleness / gap diagnostics.
 - `routes/` — one Express router per concern (`upload`, `uploads`, `data`, `benchmarks`, `freshness`).
 - `test/` — `node --test` suites, one per `lib/` unit + `db-schema.test.js` + `sanity.test.js`.
@@ -225,6 +226,7 @@ GROUP BY cf.account_number, month ORDER BY account, month;
 ## Design decisions
 
 - **Parallel-portfolio simulation vs % return.** The honest comparison answers "what if I'd put every external cash flow into the index on the same day instead?" — that produces a dollar curve directly comparable to the portfolio. Percentage returns lie when deposits/withdrawals are unevenly timed.
+- **Benchmarks are total-return, in CAD, and fee-free by default.** Holdings values already include dividends received and are in CAD, so a USD price index understates the alternative. Each benchmark in `lib/benchmark-series.js` names a total-return source (a TR index where Yahoo has history, otherwise an index ETF at its adjusted close), and USD series are converted with daily `USDCAD=X`. Account fees and the HST on them stay `external_out`, but the simulator skips them (`isFeeRow` in `lib/classify.js`) unless `?fees=charge` is passed — an index investor wouldn't pay them, so the gap between the lines includes their cost.
 - **FX from description, Yahoo fallback.** Broker description lines often embed the rate they used; preferring that preserves cent-level reconciliation with the statement. Yahoo daily USDCAD is the fallback when absent.
 - **Archive everything.** Every raw CSV upload is preserved under `uploads/archive/YYYY/MM/`. Re-ingesting is idempotent thanks to the uniqueness indexes — safe to re-run.
 - **Unrecognized activity is loud, not silent.** Rows that don't match a classify rule become `classification='other'` and surface in a UI panel. Never drop unknown rows on the floor.

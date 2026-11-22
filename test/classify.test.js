@@ -176,3 +176,22 @@ for (const c of cases) {
     );
   });
 }
+
+test("isFeeRow: account fees and the HST on them, in CSV and PDF spellings", () => {
+  const { isFeeRow } = require("../lib/classify");
+  const fees = [
+    { activity: "Fees", description: "FCH - Managed Account Fee As Of 01/02/24" },
+    { activity: "FEE", description: "MANAGED ACCOUNT FEE AS OF 01/02/24" },
+    { activity: "HST", description: "HST ON MGMT FEE" },
+    { activity: "Taxes", description: "HST - Managed Account Fee As Of 01/02/24" },
+  ];
+  for (const row of fees) assert.equal(isFeeRow(row), true, JSON.stringify(row));
+
+  const notFees = [
+    { activity: "Taxes", description: "Sample Partners L P Units Mlp Non-res Tax" },
+    { activity: "Withdrawals & De-Registrations", description: "WIR - Wire Transfer" },
+    { activity: "Dividends", description: "DIV - Sample Corp" },
+    { activity: "", description: "" },
+  ];
+  for (const row of notFees) assert.equal(isFeeRow(row), false, JSON.stringify(row));
+});

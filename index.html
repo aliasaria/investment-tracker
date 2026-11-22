@@ -179,7 +179,8 @@
               Compare to Indexes
             </h3>
             <p class="text-xs text-gray-500 mb-3">
-              Simulated parallel index portfolio — same deposits &amp; withdrawals as yours
+              Simulated parallel index portfolio — same deposits &amp; withdrawals as yours,
+              dividends reinvested, converted to CAD
             </p>
             <div id="scopeIndicator" class="hidden flex items-center justify-between text-xs bg-purple-50 text-purple-800 border border-purple-200 rounded px-2 py-1 mb-2">
               <span></span>
@@ -188,6 +189,13 @@
             <div id="benchmarkToggles" class="space-y-2">
               <p class="text-gray-500 text-sm">Loading benchmarks...</p>
             </div>
+            <div class="flex items-center mt-4 pt-3 border-t border-gray-100">
+              <input type="checkbox" id="chargeFeesToggle" class="h-4 w-4 rounded border-gray-300 focus:ring-blue-500" />
+              <label for="chargeFeesToggle" class="ml-3 block text-sm font-medium text-gray-700">
+                Charge my account fees to the index
+              </label>
+            </div>
+            <p id="feesNote" class="text-xs text-gray-500 mt-1"></p>
           </div>
         </div>
 
@@ -1014,6 +1022,31 @@
           }
         }
 
+        const chargeFeesToggle = document.getElementById("chargeFeesToggle");
+        const feesNote = document.getElementById("feesNote");
+
+        function benchmarkUrl(sym) {
+          const params = new URLSearchParams({ scope: currentScope });
+          if (chargeFeesToggle.checked) params.set("fees", "charge");
+          return `/api/benchmark/${encodeURIComponent(sym)}/simulated?${params}`;
+        }
+
+        // Says what the fee setting means for the lines currently on the chart.
+        function updateFeesNote() {
+          if (chargeFeesToggle.checked) {
+            feesNote.textContent = "The index pays the same fees and HST your accounts were charged.";
+            return;
+          }
+          const entries = Object.values(activeBenchmarks);
+          const fees = entries.length ? entries[0].feesExcludedCad : 0;
+          feesNote.textContent = fees > 0
+            ? `The index is not charged the $${Math.round(fees).toLocaleString()} of fees and HST your accounts paid in this period.`
+            : "The index is not charged the fees and HST your accounts paid.";
+        }
+
+        chargeFeesToggle.addEventListener("change", () => refreshActiveBenchmarks());
+        updateFeesNote();
+
         const loadBenchmarkList = async () => {
           try {
             const res = await fetch("/api/benchmarks");
@@ -1035,6 +1068,7 @@
               label.className =
                 "ml-3 block text-sm font-medium text-gray-700";
               label.textContent = bm.label;
+              if (bm.basis) label.title = bm.basis;
 
               const spinner = document.createElement("span");
               spinner.className = "ml-2 text-xs text-gray-400 hidden";
@@ -1047,7 +1081,7 @@
                   const controller = startBenchmarkFetch(bm.symbol);
                   try {
                     const res = await fetch(
-                      `/api/benchmark/${encodeURIComponent(bm.symbol)}/simulated?scope=${encodeURIComponent(currentScope)}`,
+                      benchmarkUrl(bm.symbol),
                       { signal: controller.signal },
                     );
                     const benchData = await res.json();
@@ -1067,7 +1101,7 @@
                         yAxisID: "y",
                         stack: `__benchmark_${bm.symbol}__`,
                       };
-                      activeBenchmarks[bm.symbol] = { dataset, cashFlows: benchData.cashFlows || [] };
+                      activeBenchmarks[bm.symbol] = { dataset, cashFlows: benchData.cashFlows || [], feesExcludedCad: benchData.feesExcludedCad || 0 };
                       investmentChart.data.datasets.push(dataset);
                       applyAnnotations();
                       investmentChart.update();
@@ -1140,6 +1174,7 @@
             };
           }
           investmentChart.options.plugins.annotation.annotations = ann;
+          updateFeesNote();
         }
 
         async function refreshActiveBenchmarks() {
@@ -1155,7 +1190,7 @@
             const controller = startBenchmarkFetch(sym);
             try {
               const res = await fetch(
-                `/api/benchmark/${encodeURIComponent(sym)}/simulated?scope=${encodeURIComponent(currentScope)}`,
+                benchmarkUrl(sym),
                 { signal: controller.signal },
               );
               const benchData = await res.json();
@@ -1171,7 +1206,7 @@
                   fill: false, pointRadius: 0, tension: 0.1,
                   yAxisID: "y", stack: `__benchmark_${sym}__`,
                 };
-                activeBenchmarks[sym] = { dataset, cashFlows: benchData.cashFlows || [] };
+                activeBenchmarks[sym] = { dataset, cashFlows: benchData.cashFlows || [], feesExcludedCad: benchData.feesExcludedCad || 0 };
                 investmentChart.data.datasets.push(dataset);
               }
             } catch (err) {

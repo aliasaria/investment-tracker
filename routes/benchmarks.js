@@ -2,19 +2,13 @@
 const express = require("express");
 const { db } = require("../db");
 const { simulateIndexPortfolio } = require("../lib/simulator");
-
-const BENCHMARKS = {
-  "^GSPC": { label: "S&P 500", color: "#E74C3C" },
-  "^IXIC": { label: "NASDAQ", color: "#2ECC71" },
-  "^GSPTSE": { label: "S&P/TSX", color: "#9B59B6" },
-  "^DJI": { label: "Dow Jones", color: "#E67E22" },
-};
+const { BENCHMARKS, loadBenchmarkSeries } = require("../lib/benchmark-series");
 
 function buildRouter({ yahooFinance }) {
   const router = express.Router();
 
   router.get("/api/benchmarks", (req, res) => {
-    res.json(Object.entries(BENCHMARKS).map(([symbol, info]) => ({ symbol, ...info })));
+    res.json(Object.entries(BENCHMARKS).map(([symbol, { label, color, basis }]) => ({ symbol, label, color, basis })));
   });
 
   router.get("/api/benchmark/:symbol", async (req, res) => {
@@ -37,16 +31,15 @@ function buildRouter({ yahooFinance }) {
       const endDate = new Date(range.maxDate);
       endDate.setDate(endDate.getDate() + 1);
 
-      const result = await yahooFinance.chart(symbol, {
-        period1: startDate, period2: endDate, interval: "1d",
+      const { source, priceField, currency } = BENCHMARKS[symbol];
+      const quotes = await loadBenchmarkSeries({
+        source, priceField, currency, period1: startDate, period2: endDate, yahooFinance,
       });
-      if (!result?.quotes?.length) return res.json({ labels: [], data: [] });
+      if (quotes.length === 0) return res.json({ labels: [], data: [] });
 
-      const quotes = result.quotes.filter((q) => q.close != null);
       let baseQuote = null;
       for (const q of quotes) {
-        const qDate = q.date.toISOString().slice(0, 10);
-        if (qDate <= range.minDate) baseQuote = q;
+        if (q.date <= range.minDate) baseQuote = q;
       }
       if (!baseQuote) baseQuote = quotes[0];
       const basePrice = baseQuote.close;
@@ -54,7 +47,7 @@ function buildRouter({ yahooFinance }) {
       const labels = [];
       const data = [];
       for (const q of quotes) {
-        const d = q.date.toISOString().slice(0, 10);
+        const d = q.date;
         if (d >= range.minDate && d <= range.maxDate) {
           labels.push(d);
           data.push(((q.close / basePrice) * portfolioStartValue).toFixed(2));
@@ -71,14 +64,21 @@ function buildRouter({ yahooFinance }) {
   router.get("/api/benchmark/:symbol/simulated", async (req, res) => {
     const { symbol } = req.params;
     const scope = req.query.scope || "all";
+    // ?fees=charge withdraws the portfolio's advisory fees from the index too.
+    const chargeFees = req.query.fees === "charge";
     if (!BENCHMARKS[symbol]) return res.status(400).json({ message: "Unknown benchmark symbol." });
 
     try {
-      const sim = await simulateIndexPortfolio({ symbol, scope, db, yahooFinance });
+      const { label, color, basis, source, priceField, currency } = BENCHMARKS[symbol];
+      const sim = await simulateIndexPortfolio({
+        symbol: source, priceField, currency, chargeFees, scope, db, yahooFinance,
+      });
       res.json({
         symbol,
-        label: BENCHMARKS[symbol].label,
-        color: BENCHMARKS[symbol].color,
+        label,
+        color,
+        basis,
+        chargeFees,
         scope,
         ...sim,
       });

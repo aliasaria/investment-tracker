@@ -25,8 +25,8 @@ function setupDb({ holdings, cashFlows }) {
   const ih = db.prepare("INSERT INTO holdings (as_of_date, upload_timestamp, account_number, total_value) VALUES (?, '', ?, ?)");
   for (const h of holdings) ih.run(h.date, h.account, h.value);
   const ic = db.prepare(`INSERT INTO cash_flows (date, account_number, amount_cad, amount_original, currency_original, activity, description, classification, source_upload_timestamp)
-                         VALUES (?, ?, ?, ?, 'CAD', '', ?, ?, '')`);
-  for (const c of cashFlows) ic.run(c.date, c.account, c.amount, c.amount, c.description || "", c.classification);
+                         VALUES (?, ?, ?, ?, 'CAD', ?, ?, ?, '')`);
+  for (const c of cashFlows) ic.run(c.date, c.account, c.amount, c.amount, c.activity || "", c.description || "", c.classification);
   return db;
 }
 
@@ -249,4 +249,58 @@ test("per-account scope ignores transfers between accounts merged into it", asyn
   // Flat index: 1000 start, -100 to the other account, the internal 400 ignored.
   assert.deepEqual(result.data, ["1000.00", "900.00"]);
   assert.deepEqual(result.cashFlows.map((cf) => cf.amount_cad), [-100]);
+});
+
+test("fees are left out of the index portfolio unless chargeFees is set", async () => {
+  const db = setupDb({
+    holdings: [
+      { date: "2024-01-01", account: "A", value: 100000 },
+      { date: "2024-12-31", account: "A", value: 0 },
+    ],
+    cashFlows: [
+      { date: "2024-06-01", account: "A", amount: -1000, classification: "external_out",
+        activity: "Fees", description: "FCH - Managed Account Fee As Of 06/01/24" },
+      { date: "2024-06-01", account: "A", amount: -130, classification: "external_out",
+        activity: "Taxes", description: "HST - Managed Account Fee As Of 06/01/24" },
+      { date: "2024-06-01", account: "A", amount: -10000, classification: "external_out",
+        activity: "Withdrawals & De-Registrations", description: "WIR - Wire Transfer" },
+    ],
+  });
+  const yahoo = makeYahoo({ "2024-01-01": 100, "2024-06-01": 100, "2024-12-31": 100 });
+
+  const free = await simulateIndexPortfolio({ symbol: "^GSPC", scope: "all", db, yahooFinance: yahoo });
+  assert.equal(free.data[free.data.length - 1], "90000.00");
+  assert.equal(free.feesExcludedCad, 1130);
+  assert.deepEqual(free.cashFlows.map((cf) => cf.amount_cad), [-10000]);
+
+  const charged = await simulateIndexPortfolio({
+    symbol: "^GSPC", chargeFees: true, scope: "all", db, yahooFinance: yahoo,
+  });
+  assert.equal(charged.data[charged.data.length - 1], "88870.00");
+  assert.equal(charged.feesExcludedCad, 0);
+  assert.equal(charged.cashFlows.length, 3);
+});
+
+test("USD benchmark is converted to CAD, so a currency move shows up in the index line", async () => {
+  const db = setupDb({
+    holdings: [
+      { date: "2024-01-01", account: "A", value: 130000 },
+      { date: "2024-12-31", account: "A", value: 0 },
+    ],
+    cashFlows: [],
+  });
+  // Index is flat in USD; USD strengthens from 1.30 to 1.43 CAD.
+  const yahoo = {
+    chart: async (symbol) => ({
+      quotes: Object.entries(symbol === "USDCAD=X"
+        ? { "2024-01-01": 1.30, "2024-12-31": 1.43 }
+        : { "2024-01-01": 100, "2024-12-31": 100 })
+        .map(([d, close]) => ({ date: new Date(`${d}T20:00:00Z`), close })),
+    }),
+  };
+
+  const result = await simulateIndexPortfolio({
+    symbol: "^SP500TR", currency: "USD", scope: "all", db, yahooFinance: yahoo,
+  });
+  assert.deepEqual(result.data, ["130000.00", "143000.00"]);
 });
